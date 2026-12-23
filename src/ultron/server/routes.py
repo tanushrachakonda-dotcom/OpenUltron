@@ -158,6 +158,47 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
 @router.post("/v1/chat/completions")
 async def chat_completions(request_body: ChatCompletionRequest, request: Request):
     """Handle chat completion requests (streaming and non-streaming)."""
+    from ultron.server import mac_control
+
+    # Explicit local user commands, not model-generated tools. A separate OS
+    # dialog approves each operation, even if a client fabricates a user role.
+    latest = request_body.messages[-1] if request_body.messages else None
+    if (
+        latest is not None
+        and latest.role == "user"
+        and not request_body.tools
+        and mac_control.is_command(latest.content)
+    ):
+        from ultron.server.ultron_brain import _check
+
+        _check(request, json_body=True)
+        if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
+            raise HTTPException(status_code=403, detail="Mac control is local-only")
+        answer = await asyncio.to_thread(mac_control.run_command, latest.content)
+        if not request_body.stream:
+            return ChatCompletionResponse(
+                model=request_body.model,
+                choices=[Choice(message=ChoiceMessage(role="assistant", content=answer),
+                                finish_reason="stop")],
+                usage=UsageInfo(prompt_tokens=0, completion_tokens=0, total_tokens=0),
+            )
+
+        async def mac_stream():
+            chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+            for delta, finish in (
+                (DeltaMessage(role="assistant"), None),
+                (DeltaMessage(content=answer), None),
+                (DeltaMessage(), "stop"),
+            ):
+                chunk = ChatCompletionChunk(
+                    id=chunk_id, model=request_body.model,
+                    choices=[StreamChoice(delta=delta, finish_reason=finish)],
+                )
+                yield f"data: {chunk.model_dump_json()}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(mac_stream(), media_type="text/event-stream")
+
     engine = request.app.state.engine
     agent = getattr(request.app.state, "agent", None)
     model = request_body.model
