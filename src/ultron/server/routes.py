@@ -180,8 +180,8 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
             _check(request, json_body=True)
             if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
                 raise HTTPException(status_code=403, detail="Mac control is local-only")
-            switch = mac_control.required_switch(mac_command)
-            if switch and switch in _tools_off():
+            switch = next(iter(sorted(mac_control.required_switches(mac_command) & _tools_off())), None)
+            if switch:
                 answer = _switched_off(switch)
             else:
                 answer = await asyncio.to_thread(mac_control.run_command, mac_command)

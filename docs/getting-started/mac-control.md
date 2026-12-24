@@ -109,3 +109,20 @@ not fine-tuning of the language-model weights.
 ## Local screen description and experimental decision training
 
 Use `Mac: describe screen` after hiding sensitive content; a native confirmation approves a single capture passed to local Ollama. See [the experimental Qwen LoRA training kit](../../training/mac-agent/README.md) for a separate, opt-in training job and reviewed feedback workflow. The current Ollama weights are not changed by the training kit.
+
+## Experimental see-and-act mode
+
+The local backend must be running (the frontend's "Cannot reach Ultron backend" means no live Mac action can occur). Start it from the mac-control checkout with:
+
+```sh
+ULTRON_MAC_CONTROL=1 uv run --no-sync ultron serve --engine ollama --model qwen3.5:2b --host 127.0.0.1 --port 8000
+```
+
+Run one of these from the ULTRA chat:
+
+- `Mac: describe screen` — approval for one local screenshot.
+- `Mac: type in TextEdit: Hello ULTRA` — creates a fresh unsaved TextEdit document, focuses its unique empty accessibility text area, enters the literal, and verifies it.
+- `Mac: desktop task click 7 in Calculator` — after Calculator is opened, captures one screen with approval, asks local Qwen to choose a single supported action, validates the proposal, requests action approval and clicks the named button.
+- `Mac: desktop task type Hello ULTRA in TextEdit` — screens, plans and enters approved text into a new unsaved doc using accessibility.
+
+Allow the specific launcher in macOS Privacy & Security > Accessibility, Automation and Screen & System Audio Recording as needed. The desktop task requires both the read-screen and open-app HUD toggles. It permits only named Calculator actions and literal single-line printable ASCII text (1–200 characters) in new TextEdit documents. It has no arbitrary mouse coordinates, keyboard shortcuts, Terminal commands, saving, or editing existing documents. The native accessibility calls must be tested on the Mac; a failed TextEdit action may leave an unsaved document. Each capture and action asks separately; cancelled, invalid or failed steps stop, without automatic retry. The Qwen vision model and local Ollama planner are used; a trained MLX text adapter is not required for see-and-act mode. No screen details or typed text are included in the action log, although the chat client may retain prompts or descriptions.

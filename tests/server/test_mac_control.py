@@ -262,3 +262,52 @@ def test_missing_adapter_fails_without_native_action():
     with patch.dict(mac.os.environ, {"ULTRON_MLX_ADAPTER": ""}), patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm") as confirm:
         assert "No trained adapter" in mac.run_command("Mac: assist open Notes")
         confirm.assert_not_called()
+
+def test_textedit_verified_after_native_approval_only():
+    result = subprocess.CompletedProcess([], 0, "verified", "")
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=True) as confirm, patch.object(mac, "_invoke", return_value=result) as invoke:
+        answer = mac.run_command("Mac: type in TextEdit: Hello ULTRA")
+        assert "verified" in answer
+        assert "Hello ULTRA" in confirm.call_args.args[0]
+        invoke.assert_called_once_with("/usr/bin/osascript", "-e", mac._TEXTEDIT_SCRIPT, "Hello ULTRA", timeout=25)
+        assert "Hello ULTRA" not in mac.log_result("Mac: type in TextEdit: Hello ULTRA", answer)
+
+
+def test_textedit_no_global_keys_and_cancel_or_invalid_text():
+    assert "keystroke" not in mac._TEXTEDIT_SCRIPT
+    assert "make new document" in mac._TEXTEDIT_SCRIPT
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=False), patch.object(mac, "_invoke") as invoke:
+        assert "Cancelled" in mac.run_command("Mac: type in TextEdit: Hello")
+        mac.run_command("Mac: type in TextEdit: hello\ncommand")
+        mac.run_command("Mac: type in TextEdit: hello\tcommand")
+        invoke.assert_not_called()
+
+
+def test_desktop_task_reads_then_clicks_with_two_approvals():
+    result = subprocess.CompletedProcess([], 0, "clicked", "")
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=True) as confirm, patch.object(mac, "_describe_screen", return_value="Local screen description (may be inaccurate): Calculator"), patch.object(mac, "_desktop_proposal", return_value={"action": "calculator_click", "button": "7"}), patch.object(mac, "_invoke", return_value=result) as invoke:
+        assert mac.run_command("Mac: desktop task click 7 in Calculator") == "Calculator button clicked."
+        assert confirm.call_count == 2
+        invoke.assert_called_once()
+        assert mac.required_switches("Mac: desktop task click 7 in Calculator") == {"read_screen", "open_app"}
+
+
+def test_desktop_task_stops_on_capture_cancel_and_action_cancel():
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=False), patch.object(mac, "_desktop_proposal") as plan, patch.object(mac, "_invoke") as invoke:
+        assert "Cancelled" in mac.run_command("Mac: desktop task click 7 in Calculator")
+        plan.assert_not_called()
+        invoke.assert_not_called()
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", side_effect=[True, False]), patch.object(mac, "_describe_screen", return_value="Local screen description (may be inaccurate): TextEdit"), patch.object(mac, "_desktop_proposal", return_value={"action": "textedit_type", "text": "Hello"}), patch.object(mac, "_invoke") as invoke:
+        assert "Cancelled" in mac.run_command("Mac: desktop task type Hello in TextEdit")
+        invoke.assert_not_called()
+
+
+def test_desktop_model_cannot_inject_screen_text_or_unknown_action():
+    task = "type Hello in TextEdit"
+    assert mac._desktop_command(task, {"action": "textedit_type", "text": "Hello"}) == "Mac: type in TextEdit: Hello"
+    assert mac._desktop_command(task, {"action": "textedit_type", "text": "screen-only secret"}) is None
+    assert mac._desktop_command(task, {"action": "shell", "text": "Hello"}) is None
+    assert mac._desktop_command(task, {"action": "textedit_type", "text": "Hello", "extra": True}) is None
+    assert mac._desktop_command("click 7 in Calculator", {"action": "calculator_click", "button": "8"}) is None
+    assert mac._desktop_command("click 7 in Calculator", {"action": "calculator_click", "button": "7"}) == "Mac: calculator click 7"
+    assert mac._desktop_command("calculate 9 * 8 in Calculator", {"action": "calculator_calculate", "expression": "9 * 8"}) == "Mac: calculator calculate 9 * 8"

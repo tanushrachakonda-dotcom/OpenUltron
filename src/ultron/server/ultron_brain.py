@@ -1818,8 +1818,8 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
 
     mac_command = mac_control.normalize_command(last)
     if mac_command is not None:
-        switch = mac_control.required_switch(mac_command)
-        if switch and switch in _tools_off():
+        switch = next(iter(sorted(mac_control.required_switches(mac_command) & _tools_off())), None)
+        if switch:
             yield _switched_off(switch)
             return
         result = mac_control.run_command(mac_command)
