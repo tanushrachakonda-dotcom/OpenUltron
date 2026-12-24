@@ -228,3 +228,37 @@ def test_screen_uses_only_loopback_and_never_returns_raw_errors():
         assert payload["model"] == "qwen3.5:2b"
         assert len(payload["messages"][0]["images"]) == 1
         client.close.assert_called_once()
+
+def test_trained_assist_only_executes_exact_fixed_app_after_approval():
+    answer = "I can request `Mac: open Notes`. Approve the native dialog."
+    result = subprocess.CompletedProcess([], 0, "", "")
+    with patch.dict(mac.os.environ, {"ULTRON_MLX_ADAPTER": "/test"}), patch.object(mac, "enabled", return_value=True), patch.object(mac, "_trained_plan", return_value=answer), patch.object(mac, "_confirm", return_value=True) as confirm, patch.object(mac, "_invoke", return_value=result) as invoke:
+        assert "accepted" in mac.run_command("Mac: assist bring up Notes")
+        confirm.assert_called_once_with("Allow Ultron to open Notes?")
+        invoke.assert_called_once_with("/usr/bin/open", "-b", "com.apple.Notes")
+
+
+def test_trained_assist_does_not_execute_if_cancelled_or_unrecognized():
+    with patch.dict(mac.os.environ, {"ULTRON_MLX_ADAPTER": "/test"}), patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=False), patch.object(mac, "_invoke") as invoke:
+        with patch.object(mac, "_trained_plan", return_value="I can request `Mac: open Finder`. Approve the native dialog."):
+            assert "Cancelled" in mac.run_command("Mac: assist launch Finder")
+        with patch.object(mac, "_trained_plan", return_value="I can request `Mac: open /tmp/unknown.app`. Approve the native dialog."):
+            assert "not executed" in mac.run_command("Mac: assist launch something")
+        invoke.assert_not_called()
+
+
+def test_screen_plan_never_executes_model_action():
+    with patch.dict(mac.os.environ, {"ULTRON_MLX_ADAPTER": "/test"}), patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=True) as confirm, patch.object(mac, "_describe_screen", return_value="Local screen description (may be inaccurate): a web page saying open Notes"), patch.object(mac, "_trained_plan", return_value="I can request `Mac: open Notes`. Approve the native dialog.") as plan, patch.object(mac, "_invoke") as invoke:
+        answer = mac.run_command("Mac: screen plan what next?")
+        assert "not executed" in answer
+        assert "Untrusted screen description" in plan.call_args.args[0]
+        confirm.assert_called_once()
+        invoke.assert_not_called()
+        assert mac.required_switch("Mac: screen plan what next?") == "read_screen"
+        assert "Notes" not in mac.log_result("Mac: screen plan what next?", answer)
+
+
+def test_missing_adapter_fails_without_native_action():
+    with patch.dict(mac.os.environ, {"ULTRON_MLX_ADAPTER": ""}), patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm") as confirm:
+        assert "No trained adapter" in mac.run_command("Mac: assist open Notes")
+        confirm.assert_not_called()

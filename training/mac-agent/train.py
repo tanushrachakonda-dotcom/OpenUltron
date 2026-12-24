@@ -57,6 +57,7 @@ def main() -> int:
     parser.add_argument("--validate-only", action="store_true")
     parser.add_argument("--feedback", type=Path, help="Optional manually reviewed private JSONL file")
     parser.add_argument("--iters", type=int, default=60, help="Start small; increase only after evaluation")
+    parser.add_argument("--output", type=Path, help="New adapter directory (must not exist)")
     parser.add_argument("--model", default=MODEL, help="Compatible MLX-LM Qwen checkpoint or local path")
     args = parser.parse_args()
     if not 1 <= args.iters <= 1000:
@@ -72,7 +73,7 @@ def main() -> int:
         parser.error("Training requires Apple Silicon macOS (MLX).")
     if importlib.util.find_spec("mlx_lm") is None:
         parser.error("Install mlx-lm in an isolated training environment first (see README).")
-    output = Path.home() / ".ultra-training" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    output = args.output or (Path.home() / ".ultra-training" / datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     output.mkdir(parents=True, mode=0o700, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="ultra-training-") as tmp:
         dataset = Path(tmp)
