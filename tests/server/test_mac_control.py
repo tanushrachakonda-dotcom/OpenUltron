@@ -192,3 +192,39 @@ def test_discovered_apps_are_exact_and_require_approval():
             assert "Example App" in mac.run_command("Mac: open Example App")
             assert str(app) in confirm.call_args.args[0]
             invoke.assert_called_once_with("/usr/bin/open", str(app))
+
+def test_screen_requires_confirmation_and_switch():
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=False), patch.object(mac, "_describe_screen") as capture:
+        assert mac.normalize_command("What's on my screen?") == "Mac: describe screen"
+        assert mac.normalize_command("Don't describe my screen") is None
+        assert mac.required_switch("Mac: describe screen") == "read_screen"
+        assert "Cancelled" in mac.run_command("Mac: describe screen")
+        capture.assert_not_called()
+
+
+def test_screen_description_excluded_from_action_log():
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=True), patch.object(mac, "_describe_screen", return_value="private screen content") as capture:
+        answer = mac.run_command("Mac: describe screen")
+        capture.assert_called_once_with()
+        assert answer == "private screen content"
+        assert "private" not in mac.log_result("Mac: describe screen", answer)
+
+def test_screen_uses_only_loopback_and_never_returns_raw_errors():
+    from PIL import Image
+    import json
+
+    img = Image.new("RGB", (10, 10), "white")
+    img.putpixel((0, 0), (0, 0, 0))
+    with patch("PIL.ImageGrab.grab", return_value=img), patch.object(mac.http.client, "HTTPConnection") as connect:
+        client = connect.return_value
+        response = client.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"message":{"content":"A Calculator window"}}'
+        assert "A Calculator window" in mac._describe_screen()
+        connect.assert_called_once_with("127.0.0.1", 11434, timeout=120)
+        args, kwargs = client.request.call_args
+        assert args == ("POST", "/api/chat")
+        payload = json.loads(kwargs["body"])
+        assert payload["model"] == "qwen3.5:2b"
+        assert len(payload["messages"][0]["images"]) == 1
+        client.close.assert_called_once()

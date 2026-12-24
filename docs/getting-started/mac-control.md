@@ -105,3 +105,7 @@ work should repeat the failed Calculator test only with the user's permission.
 No personal conversation corpus, account data, installed app inventory or private
 files were used to develop this change. The regression examples are behavior tests,
 not fine-tuning of the language-model weights.
+
+## Local screen description and experimental decision training
+
+Use `Mac: describe screen` after hiding sensitive content; a native confirmation approves a single capture passed to local Ollama. See [the experimental Qwen LoRA training kit](../../training/mac-agent/README.md) for a separate, opt-in training job and reviewed feedback workflow. The current Ollama weights are not changed by the training kit.
