@@ -1824,10 +1824,16 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
             return
         result = mac_control.run_command(mac_command)
         try:
-            log_action(conv, "mac_control", {"operation": mac_control.action_kind(mac_command)}, result)
+            log_action(conv, "mac_control", {"operation": mac_control.action_kind(mac_command)},
+                       mac_control.log_result(mac_command, result))
         except Exception:
             logger.warning("Mac control action log write failed", exc_info=True)
         yield result
+        return
+
+    quick_answer = mac_control.quick_answer(last)
+    if quick_answer is not None:
+        yield quick_answer
         return
 
     quick = _instant(conv, last)

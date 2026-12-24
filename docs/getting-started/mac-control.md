@@ -78,3 +78,30 @@ The tests cover parsing, cancellation, fixed native command arguments, rejecting
 unsafe URL formats and invalid expressions, and handling partial failures. Actual native
 AppleScript execution must be verified on a Mac. This is not unrestricted autonomous
 desktop control or model fine-tuning.
+
+## Expanded app discovery and decision checks
+
+Use `Mac: list apps` to see exact names of application bundles in standard local
+Applications folders, followed by `Mac: open Example App` to request a particular
+installed app. Symlinks and ambiguous duplicate names are rejected; the approval
+dialog shows the chosen path. No arbitrary files or executable commands are accepted.
+App names are shown in the local chat, not copied to the action log.
+
+Basic arithmetic prompts such as `What is 2 + 2?` and greetings are handled locally
+without opening an app or searching for personal data. If a native Calculator
+operation fails, the assistant distinguishes its separate locally calculated answer
+from a verified Calculator display. Native errors are classified without exposing raw
+stderr. Confirmations and restricted actions are retained.
+
+### Live smoke-test observations
+
+- A natural-language Calculator launch returned macOS's successful launch response.
+- Chrome's new-tab operation returned a successful native response.
+- The Calculator multi-button sequence failed; root cause not yet confirmed.
+- A cancelled diagnostic executed no operation. Do not retry it without fresh consent.
+
+These are limited action results, not proof of arbitrary desktop control. Subsequent
+work should repeat the failed Calculator test only with the user's permission.
+No personal conversation corpus, account data, installed app inventory or private
+files were used to develop this change. The regression examples are behavior tests,
+not fine-tuning of the language-model weights.

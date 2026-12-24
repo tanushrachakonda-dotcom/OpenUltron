@@ -11,6 +11,8 @@ import re
 import subprocess
 import sys
 import threading
+from decimal import Decimal, localcontext
+from pathlib import Path
 from urllib.parse import quote_plus, urlsplit
 
 _APPS = {
@@ -33,7 +35,7 @@ _HELP = (
     "Mac commands: Mac: open Calculator (or Finder, TextEdit, Notes, Calendar, Safari, Chrome, Terminal); "
     "Mac: calculator buttons; Mac: calculator click 7 (or another listed arithmetic button). "
     "Mac: chrome new tab; Mac: chrome open https://example.com; Mac: chrome search weather; "
-    "Mac: calculator calculate 125 * 24. "
+    "Mac: calculator calculate 125 * 24; Mac: list apps; Mac: open an exact installed app name. "
     "Confirm each operation in the native macOS dialog. Mac: help lists commands. "
     "No general keyboard, file access, or arbitrary AppleScript is supported."
 )
@@ -221,6 +223,102 @@ def _task_from_natural(utterance: str) -> str | None:
     return None
 
 
+def _app_roots() -> tuple[Path, ...]:
+    return (
+        Path("/System/Applications"),
+        Path("/System/Applications/Utilities"),
+        Path("/Applications"),
+        Path.home() / "Applications",
+    )
+
+
+def _installed_apps() -> dict[str, list[Path]]:
+    """Only direct .app bundles in standard application directories, never user files."""
+    apps: dict[str, list[Path]] = {}
+    for root in _app_roots():
+        try:
+            if root.is_symlink():
+                continue
+            for path in root.iterdir():
+                # No symlinks, recursive scans or paths supplied by the model.
+                if path.suffix.casefold() != ".app" or path.is_symlink() or not path.is_dir():
+                    continue
+                name = path.stem.strip()
+                if name and len(name) <= 100 and not any(ord(c) < 32 for c in name):
+                    apps.setdefault(name.casefold(), []).append(path)
+        except OSError:
+            continue
+    return apps
+
+
+def _app_name(raw: str) -> str | None:
+    name = raw.strip()
+    if not name or len(name) > 100 or any(c in name for c in ("/", "\\", ":", ";")) or any(ord(c) < 32 for c in name):
+        return None
+    return name
+
+
+def _arithmetic_answer(expression: str) -> str | None:
+    tokens = _calculation(expression)
+    if tokens is None:
+        return None
+    match = re.fullmatch(
+        r"\s*([0-9]{1,8}(?:\.[0-9]{1,4})?)\s*([+\-−*×/÷])\s*([0-9]{1,8}(?:\.[0-9]{1,4})?)\s*",
+        expression,
+    )
+    if match is None:
+        return None
+    left, op, right = match.groups()
+    with localcontext() as context:
+        context.prec = 24
+        a, b = Decimal(left), Decimal(right)
+        if op == "+":
+            result = a + b
+        elif op in ("-", "−"):
+            result = a - b
+        elif op in ("*", "×"):
+            result = a * b
+        else:
+            if b == 0:
+                return None
+            result = a / b
+        value = format(result, "f")
+        if "." in value:
+            value = value.rstrip("0").rstrip(".")
+        return value
+
+
+def quick_answer(message: object) -> str | None:
+    """Safe local answers for simple requests without an OS or network action."""
+    if not isinstance(message, str) or not enabled():
+        return None
+    text = message.strip()
+    if re.fullmatch(r"(?:hi|hello|hey)(?:[ ,]+(?:ultron|ultra))?[.!?]?", text, re.I):
+        return "Hi! I'm Ultron, your local assistant. What would you like me to do?"
+    match = re.fullmatch(r"(?:(?:okay|ok)[, ]+)?(?:what is|what's|calculate|solve)\s+(.+?)\s*[?]?", text, re.I)
+    if match:
+        result = _arithmetic_answer(match[1])
+        if result is not None:
+            return f"The answer is {result}."
+    return None
+
+
+def _native_failure(result: subprocess.CompletedProcess[str], operation: str) -> str:
+    """Classify native failure without logging raw app data or error output."""
+    detail = (result.stderr or "").lower()
+    if "-1743" in detail or "not authorized to send apple events" in detail:
+        reason = "macOS denied Automation permission for the server launcher."
+    elif "-1719" in detail or "assistive access" in detail or "accessibility" in detail:
+        reason = "macOS denied Accessibility permission for the server launcher."
+    elif "syntax error" in detail or "-2741" in detail or "-2740" in detail:
+        reason = "the native AppleScript is incompatible or has a syntax error."
+    elif "not found" in detail or "unavailable" in detail or "doesn't exist" in detail:
+        reason = "the app or requested interface element was not available."
+    else:
+        reason = "the native command failed; its cause is not confirmed."
+    return f"{operation} did not complete: {reason}"
+
+
 def is_command(message: object) -> bool:
     return isinstance(message, str) and bool(re.match(r"^\s*mac\s*:", message, re.I))
 
@@ -240,14 +338,26 @@ def normalize_command(message: object) -> str | None:
     match = re.fullmatch(
         r"\s*(?:(?:hey\s+)?ultron[,]?\s+)?(?:(?:can|could|would) you\s+)?"
         r"(?:please\s+)?(?:open|launch|start)\s+(?:(?:my|the)\s+)?"
-        r"([a-z]+(?:\s+[a-z]+)*?)(?:\s+(?:app|application|for me|please))*[.?!]?\s*",
+        r"([a-z]+(?:\s+[a-z]+)*)[.?!]?\s*",
         message, re.I,
     )
     if match:
         target = match[1].lower().strip()
-        target = _ALIASES.get(target, target)
-        if target in _APPS:
-            return "Mac: open " + target
+        candidates = [target]
+        while True:
+            trimmed = re.sub(r"\s+(?:app|application|for me|please)$", "", target)
+            if trimmed == target:
+                break
+            candidates.append(trimmed)
+            target = trimmed
+        for candidate in candidates:
+            key = _ALIASES.get(candidate, candidate)
+            if key in _APPS:
+                return "Mac: open " + key
+        installed = _installed_apps()
+        for candidate in candidates:
+            if _app_name(candidate) is not None and candidate in installed:
+                return "Mac: open " + candidate
     return None
 
 
@@ -276,6 +386,7 @@ def action_kind(message: str) -> str:
         ("calculator calculate ", "calculator_calculate"),
         ("calculator click ", "calculator_click"),
         ("calculator buttons", "calculator_buttons"),
+        ("list apps", "list_apps"),
         ("open ", "open_app"),
     ):
         if command.startswith(prefix):
@@ -283,9 +394,15 @@ def action_kind(message: str) -> str:
     return "mac_help"
 
 
+def log_result(message: str, answer: str) -> str:
+    if action_kind(message) == "list_apps" and answer.startswith("Installed applications:"):
+        return "Listed installed application names locally."
+    return answer
+
+
 def required_switch(message: str) -> str:
     kind = action_kind(message)
-    if kind == "open_app":
+    if kind in {"open_app", "list_apps"}:
         return "open_app"
     if kind.startswith("chrome_"):
         return "open_website"
@@ -301,21 +418,30 @@ def run_command(message: str) -> str:
         return _HELP
     if not enabled():
         return "Mac control is disabled. Start the local macOS server with ULTRON_MAC_CONTROL=1."
-    launch = re.fullmatch(r"open\s+([a-z]+(?:\s+[a-z]+)*)", command, re.I)
+    launch = re.fullmatch(r"open\s+(.{1,100})", command, re.I)
     button = re.fullmatch(r"calculator\s+click\s+(.{1,3})", command, re.I)
     listing = command.lower() == "calculator buttons"
+    apps_listing = command.lower() == "list apps"
     chrome_tab = command.lower() == "chrome new tab"
     chrome_open = re.fullmatch(r"chrome open (.+)", command, re.I)
     chrome_search = re.fullmatch(r"chrome search (.{1,200})", command, re.I)
     calc = re.fullmatch(r"calculator calculate (.+)", command, re.I)
     chrome_url = ""
     calc_tokens = None
+    app_path = None
     if launch:
-        app = launch[1].lower()
-        app = _ALIASES.get(app, app)
-        if app not in _APPS:
+        raw_name = _app_name(launch[1])
+        if raw_name is None:
             return "That application is not supported. " + _HELP
-        description = "Allow Ultron to open " + app.title() + "?"
+        app = _ALIASES.get(raw_name.casefold(), raw_name.casefold())
+        if app not in _APPS:
+            matches = _installed_apps().get(app, [])
+            if len(matches) != 1:
+                return "No unique installed app with that exact name. Try Mac: list apps."
+            app_path = matches[0]
+        description = "Allow Ultron to open " + (str(app_path) if app_path else app.title()) + "?"
+    elif apps_listing:
+        description = "Allow Ultron to list the names of apps in the Mac Applications folders?"
     elif button and button[1] in _BUTTONS:
         description = "Allow Ultron to press Calculator button " + button[1] + "?"
     elif listing:
@@ -345,21 +471,30 @@ def run_command(message: str) -> str:
     try:
         if not _confirm(description):
             return "Cancelled or timed out. Nothing was done."
+        if apps_listing:
+            names = sorted({paths[0].stem for paths in _installed_apps().values()}, key=str.casefold)
+            return "Installed applications: " + (", ".join(names[:200]) or "None found.")
         if launch:
-            result = _invoke("/usr/bin/open", "-b", _APPS[app])
+            if app_path is not None:
+                # Revalidate after approval; refuse a replaced or linked app.
+                if app_path.is_symlink() or app_path.parent.is_symlink() or not app_path.is_dir() or app_path.parent not in _app_roots():
+                    return "The selected application changed. Nothing was opened."
+                result = _invoke("/usr/bin/open", str(app_path))
+            else:
+                result = _invoke("/usr/bin/open", "-b", _APPS[app])
             return (
-                "macOS accepted the request to open " + app.title() + "."
+                "macOS accepted the request to open " + (app_path.stem if app_path else app.title()) + "."
                 if result.returncode == 0 else "macOS could not open that application."
             )
         if chrome_tab or chrome_open or chrome_search:
             result = _invoke("/usr/bin/osascript", "-e", _CHROME_SCRIPT, chrome_url, timeout=20)
             if result.returncode == 0 and result.stdout.strip() == "tab requested":
                 return "Chrome accepted the new tab request. The page contents were not inspected."
-            return "Chrome did not confirm the tab request. Check Chrome installation and Automation permission."
+            return _native_failure(result, "Chrome tab request")
         if calc_tokens is not None:
             result = _invoke("/usr/bin/osascript", "-e", _CALC_SCRIPT, *calc_tokens, timeout=25)
             if result.returncode != 0:
-                return "Calculator operation did not complete; check Accessibility and Automation permissions."
+                return _native_failure(result, "Calculator operation") + " Separately, the local arithmetic answer is " + str(_arithmetic_answer(calc[1])) + "; the app display was not verified."
             output = result.stdout.strip()
             if output == f"pressed:{len(calc_tokens)}":
                 return "Opened Calculator and pressed all requested buttons. Check its display; I did not read the result."
@@ -373,11 +508,7 @@ def run_command(message: str) -> str:
             "buttons" if listing else "click", wanted,
         )
         if result.returncode != 0:
-            return (
-                "Calculator operation failed. Open Calculator first and check macOS "
-                "Privacy & Security permissions for the local server launcher; "
-                "the exact button may also be unavailable."
-            )
+            return _native_failure(result, "Calculator operation")
         if listing:
             # Screen text is data. Never expose arbitrary window content to the model.
             names = list(dict.fromkeys(n for n in result.stdout.splitlines() if n in _BUTTONS))

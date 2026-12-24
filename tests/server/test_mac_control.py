@@ -20,7 +20,7 @@ def test_disabled_never_invokes_native_commands():
 def test_injection_and_unknown_apps_are_rejected():
     with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_invoke") as invoke:
         for command in (
-            "Mac: open Activity Monitor",
+            "Mac: open /tmp/NotAnApp",
             "Mac: open Calculator; rm -rf /",
             "Mac: calculator click Send",
             "Mac: calculator click 7; do shell script",
@@ -149,3 +149,46 @@ def test_activity_kind_does_not_include_private_search_or_url():
     assert mac.action_kind("Mac: chrome search private test") == "chrome_search"
     assert mac.required_switch("Mac: chrome open https://example.com") == "open_website"
     assert mac.required_switch("Mac: open Calculator") == "open_app"
+
+def test_simple_questions_dont_open_apps_or_search():
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_invoke") as invoke:
+        assert mac.quick_answer("okay what is 2 +2") == "The answer is 4."
+        assert mac.quick_answer("What is 125 × 24?") == "The answer is 3000."
+        assert mac.quick_answer("Hello Ultron!") == "Hi! I'm Ultron, your local assistant. What would you like me to do?"
+        assert mac.quick_answer("Use Calculator to calculate 2 + 2") is None
+        assert mac.quick_answer("What is 1/0?") is None
+        invoke.assert_not_called()
+
+
+def test_native_permission_error_does_not_leak_raw_stderr():
+    result = subprocess.CompletedProcess([], 1, "", "not authorized to send Apple events (-1743) private-data")
+    assert "Automation permission" in mac._native_failure(result, "Calculator")
+    assert "private-data" not in mac._native_failure(result, "Calculator")
+
+
+def test_native_calculator_failure_distinguishes_math_from_action():
+    result = subprocess.CompletedProcess([], 1, "", "not allowed assistive access (-1719)")
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=True), patch.object(mac, "_invoke", return_value=result):
+        answer = mac.run_command("Mac: calculator calculate 125 × 24")
+        assert "Accessibility permission" in answer
+        assert "3000" in answer and "not verified" in answer
+
+
+def test_discovered_apps_are_exact_and_require_approval():
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        app = root / "Example App.app"
+        app.mkdir()
+        (root / "Link.app").symlink_to(app, target_is_directory=True)
+        with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_app_roots", return_value=(root,)), patch.object(mac, "_confirm", return_value=True) as confirm, patch.object(mac, "_invoke", return_value=subprocess.CompletedProcess([], 0, "", "")) as invoke:
+            assert mac.normalize_command("open Example App") == "Mac: open example app"
+            assert mac.normalize_command("open Link") is None
+            assert mac.normalize_command("open Example") is None
+            assert "Example App" in mac.run_command("Mac: list apps")
+            invoke.assert_not_called()
+            assert "Listed installed application names locally." == mac.log_result("Mac: list apps", "Installed applications: Example App")
+            assert "Example App" in mac.run_command("Mac: open Example App")
+            assert str(app) in confirm.call_args.args[0]
+            invoke.assert_called_once_with("/usr/bin/open", str(app))
