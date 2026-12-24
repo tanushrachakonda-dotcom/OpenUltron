@@ -163,18 +163,18 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     # Explicit local user commands, not model-generated tools. A separate OS
     # dialog approves each operation, even if a client fabricates a user role.
     latest = request_body.messages[-1] if request_body.messages else None
-    if (
-        latest is not None
-        and latest.role == "user"
-        and not request_body.tools
-        and mac_control.is_command(latest.content)
-    ):
+    mac_command = (
+        mac_control.normalize_command(latest.content)
+        if latest is not None and latest.role == "user" and not request_body.tools
+        else None
+    )
+    if mac_command is not None:
         from ultron.server.ultron_brain import _check
 
         _check(request, json_body=True)
         if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
             raise HTTPException(status_code=403, detail="Mac control is local-only")
-        answer = await asyncio.to_thread(mac_control.run_command, latest.content)
+        answer = await asyncio.to_thread(mac_control.run_command, mac_command)
         if not request_body.stream:
             return ChatCompletionResponse(
                 model=request_body.model,

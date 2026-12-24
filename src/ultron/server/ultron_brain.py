@@ -532,7 +532,12 @@ def _bugbounty_enabled() -> bool:
 def _guard_prompt() -> str:
     return (
         _GUARD_INTRO
-        + (_GUARD_DESKTOP if desktop_control_enabled() else "")
+        + (_GUARD_DESKTOP if desktop_control_enabled() else
+           "This Mac does not have the Windows desktop_elements, desktop_click, "
+           "desktop_type or desktop_keys tools. Do not call unavailable tools or "
+           "claim to control a signed-in browser. Use the available app-launch tools only. "
+           "For a greeting or ordinary question, answer normally without tools. "
+           if sys.platform == "darwin" else "")
         + _GUARD_CORE_TOOLS
         + (_GUARD_BUGBOUNTY if _bugbounty_enabled() else "")
         + _GUARD_OUTRO
@@ -1805,6 +1810,18 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         if done is not None:
             yield done
             return
+
+    from ultron.server import mac_control
+
+    mac_command = mac_control.normalize_command(last)
+    if mac_command is not None:
+        if mac_command.lower().startswith("mac: open ") and "open_app" in _tools_off():
+            yield _switched_off("open_app")
+            return
+        result = mac_control.run_command(mac_command)
+        log_action(conv, "mac_control", {"command": mac_command}, result)
+        yield result
+        return
 
     quick = _instant(conv, last)
     if quick is not None:

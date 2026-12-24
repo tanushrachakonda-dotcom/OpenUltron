@@ -36,7 +36,7 @@ cannot emit a tool call to run these commands.
 4. Type `Mac: calculator click 7` if 7 appeared in the button list. Confirm once.
 5. Repeat a command and choose Cancel to verify that the action does not run.
 
-Other supported app launches are Finder, TextEdit, Notes, Calendar, and Safari.
+Other supported app launches are Finder, TextEdit, Notes, Calendar, Safari, Chrome and Terminal. Simple single-action requests such as `Open Calculator.` or `Can you open my Google Chrome please?` now work in both normal chat and voice mode when opted in; compound requests do not match the shortcut. Opening Terminal does not run commands.
 The Calculator command names depend on the actual Accessibility labels: only
 the exact safe arithmetic labels visible to the backend are returned.
 
@@ -47,6 +47,9 @@ enable the Windows-only Pilot stream or general desktop interactions.
 ## Test status
 
 The platform-independent unit tests mock OS commands and approvals. They test
-disabled mode, exact parsing, cancellation, injection rejection, the fixed
-application launch, filtered labels and click failure. Real AppleScript and
+disabled mode, exact parsing, natural-language allowlist and rejection of
+compound commands, cancellation, injection rejection, fixed application
+launches, filtered labels and click failure. Real AppleScript and
 macOS Accessibility behavior still require a physical Mac smoke test.
+
+These regression tests improve routing behavior; they do not fine-tune model weights. The macOS voice prompt also explicitly tells the model that Windows-only desktop tools are unavailable.

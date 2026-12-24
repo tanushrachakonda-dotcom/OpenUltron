@@ -19,14 +19,17 @@ _APPS = {
     "notes": "com.apple.Notes",
     "calendar": "com.apple.iCal",
     "safari": "com.apple.Safari",
+    "chrome": "com.google.Chrome",
+    "terminal": "com.apple.Terminal",
 }
+_ALIASES = {"google chrome": "chrome", "google chorme": "chrome", "chorme": "chrome", "text edit": "textedit"}
 _BUTTONS = {
     "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
     "+", "−", "-", "×", "*", "÷", "/", "=", ".", "%", "AC", "C",
 }
 _LOCK = threading.Lock()
 _HELP = (
-    "Mac commands: Mac: open Calculator (or Finder, TextEdit, Notes, Calendar, Safari); "
+    "Mac commands: Mac: open Calculator (or Finder, TextEdit, Notes, Calendar, Safari, Chrome, Terminal); "
     "Mac: calculator buttons; Mac: calculator click 7 (or another listed arithmetic button). "
     "Confirm each operation in the native macOS dialog. Mac: help lists commands. "
     "No general keyboard, file access, or arbitrary AppleScript is supported."
@@ -73,6 +76,29 @@ def is_command(message: object) -> bool:
     return isinstance(message, str) and bool(re.match(r"^\s*mac\s*:", message, re.I))
 
 
+def normalize_command(message: object) -> str | None:
+    """Recognize exact single-action user requests without guessing intentions."""
+    if not isinstance(message, str):
+        return None
+    if is_command(message):
+        return message.strip()
+    # Natural language is only enabled for this opt-in macOS backend.
+    if not enabled():
+        return None
+    match = re.fullmatch(
+        r"\s*(?:(?:hey\s+)?ultron[,]?\s+)?(?:(?:can|could|would) you\s+)?"
+        r"(?:please\s+)?(?:open|launch|start)\s+(?:(?:my|the)\s+)?"
+        r"([a-z]+(?:\s+[a-z]+)*?)(?:\s+(?:app|application|for me|please))*[.?!]?\s*",
+        message, re.I,
+    )
+    if match:
+        target = match[1].lower().strip()
+        target = _ALIASES.get(target, target)
+        if target in _APPS:
+            return "Mac: open " + target
+    return None
+
+
 def enabled() -> bool:
     return sys.platform == "darwin" and os.environ.get("ULTRON_MAC_CONTROL") == "1"
 
@@ -97,11 +123,12 @@ def run_command(message: str) -> str:
         return _HELP
     if not enabled():
         return "Mac control is disabled. Start the local macOS server with ULTRON_MAC_CONTROL=1."
-    launch = re.fullmatch(r"open\s+([a-z]+)", command, re.I)
+    launch = re.fullmatch(r"open\s+([a-z]+(?:\s+[a-z]+)*)", command, re.I)
     button = re.fullmatch(r"calculator\s+click\s+(.{1,3})", command, re.I)
     listing = command.lower() == "calculator buttons"
     if launch:
         app = launch[1].lower()
+        app = _ALIASES.get(app, app)
         if app not in _APPS:
             return "That application is not supported. " + _HELP
         description = "Allow Ultron to open " + app.title() + "?"
