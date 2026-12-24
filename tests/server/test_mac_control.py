@@ -86,3 +86,66 @@ def test_chrome_alias_fixed_bundle():
     with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=True), patch.object(mac, "_invoke", return_value=result) as invoke:
         assert "accepted" in mac.run_command("Mac: open Google Chrome")
         invoke.assert_called_once_with("/usr/bin/open", "-b", "com.google.Chrome")
+
+def test_new_tasks_recognized_in_natural_language():
+    with patch.object(mac, "enabled", return_value=True):
+        assert mac.normalize_command("Can you open a new tab in my Google Chrome?") == "Mac: chrome new tab"
+        assert mac.normalize_command("Open https://example.com in Chrome") == "Mac: chrome open https://example.com"
+        assert mac.normalize_command("Search Google for weather in Charlotte") == "Mac: chrome search weather in Charlotte"
+        assert mac.normalize_command("Use the Calculator application to calculate 125 × 24") == "Mac: calculator calculate 125 × 24"
+        assert mac.normalize_command("Use the Calculator app to calculate 125 × 24") == "Mac: calculator calculate 125 × 24"
+        assert mac.normalize_command("Calculate 2 + 2 in Calculator") == "Mac: calculator calculate 2 + 2"
+        assert mac.normalize_command("Don't open a new tab in Chrome") is None
+        assert mac.normalize_command("Open a new tab in Chrome and send email") is None
+
+
+def test_invalid_browser_targets_never_prompt_or_execute():
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm") as confirm, patch.object(mac, "_invoke") as invoke:
+        for url in ("javascript:alert(1)", "file:///etc/passwd", "https://user:password@example.com", "https://example.com:bad", "https://example.com bad"):
+            assert "Only explicit" in mac.run_command("Mac: chrome open " + url)
+        confirm.assert_not_called()
+        invoke.assert_not_called()
+
+
+def test_chrome_uses_fixed_script_and_exact_target():
+    result = subprocess.CompletedProcess([], 0, "tab requested", "")
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=True) as approve, patch.object(mac, "_invoke", return_value=result) as invoke:
+        assert "Chrome accepted" in mac.run_command("Mac: chrome open https://example.com")
+        assert "https://example.com" in approve.call_args.args[0]
+        invoke.assert_called_once_with("/usr/bin/osascript", "-e", mac._CHROME_SCRIPT, "https://example.com", timeout=20)
+
+
+def test_google_query_is_encoded_and_disclosed():
+    result = subprocess.CompletedProcess([], 0, "tab requested", "")
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=True) as approve, patch.object(mac, "_invoke", return_value=result) as invoke:
+        mac.run_command("Mac: chrome search cats & dogs")
+        assert "cats & dogs" in approve.call_args.args[0]
+        invoke.assert_called_once_with("/usr/bin/osascript", "-e", mac._CHROME_SCRIPT, "https://www.google.com/search?q=cats+%26+dogs", timeout=20)
+
+
+def test_calculator_task_is_bounded_and_never_runs_code():
+    assert mac._calculation("125 × 24") == ["AC", "1", "2", "5", "*", "2", "4", "="]
+    for value in ("1/0", "1+2+3", "__import__('os')", "1e999 + 2", "123456789 + 2"):
+        assert mac._calculation(value) is None
+
+
+def test_cancelled_multistep_task_has_no_side_effect():
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=False), patch.object(mac, "_invoke") as invoke:
+        assert "Cancelled" in mac.run_command("Mac: calculator calculate 125 * 24")
+        assert "Cancelled" in mac.run_command("Mac: chrome new tab")
+        invoke.assert_not_called()
+
+
+def test_calculator_sequence_success_and_partial_failure():
+    with patch.object(mac, "enabled", return_value=True), patch.object(mac, "_confirm", return_value=True), patch.object(mac, "_invoke") as invoke:
+        invoke.return_value = subprocess.CompletedProcess([], 0, "pressed:8", "")
+        assert "did not read the result" in mac.run_command("Mac: calculator calculate 125 * 24")
+        invoke.assert_called_once_with("/usr/bin/osascript", "-e", mac._CALC_SCRIPT, "AC", "1", "2", "5", "*", "2", "4", "=", timeout=25)
+        invoke.return_value = subprocess.CompletedProcess([], 0, "stopped:3", "")
+        assert "stopped after 3 of 8" in mac.run_command("Mac: calculator calculate 125 * 24")
+
+
+def test_activity_kind_does_not_include_private_search_or_url():
+    assert mac.action_kind("Mac: chrome search private test") == "chrome_search"
+    assert mac.required_switch("Mac: chrome open https://example.com") == "open_website"
+    assert mac.required_switch("Mac: open Calculator") == "open_app"

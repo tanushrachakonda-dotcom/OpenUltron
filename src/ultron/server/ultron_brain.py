@@ -535,7 +535,10 @@ def _guard_prompt() -> str:
         + (_GUARD_DESKTOP if desktop_control_enabled() else
            "This Mac does not have the Windows desktop_elements, desktop_click, "
            "desktop_type or desktop_keys tools. Do not call unavailable tools or "
-           "claim to control a signed-in browser. Use the available app-launch tools only. "
+           "claim to read or click the user's signed-in browser. Supported opt-in Mac commands "
+           "can launch apps, create Chrome tabs, open a user-specified URL, search Google, "
+           "or perform one calculation with native Calculator buttons; these require local approval. "
+           "Never claim the result unless the native action reports success. "
            "For a greeting or ordinary question, answer normally without tools. "
            if sys.platform == "darwin" else "")
         + _GUARD_CORE_TOOLS
@@ -1815,11 +1818,15 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
 
     mac_command = mac_control.normalize_command(last)
     if mac_command is not None:
-        if mac_command.lower().startswith("mac: open ") and "open_app" in _tools_off():
-            yield _switched_off("open_app")
+        switch = mac_control.required_switch(mac_command)
+        if switch and switch in _tools_off():
+            yield _switched_off(switch)
             return
         result = mac_control.run_command(mac_command)
-        log_action(conv, "mac_control", {"command": mac_command}, result)
+        try:
+            log_action(conv, "mac_control", {"operation": mac_control.action_kind(mac_command)}, result)
+        except Exception:
+            logger.warning("Mac control action log write failed", exc_info=True)
         yield result
         return
 

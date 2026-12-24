@@ -169,12 +169,20 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         else None
     )
     if mac_command is not None:
-        from ultron.server.ultron_brain import _check
+        from ultron.server.ultron_brain import _check, _switched_off, _tools_off, log_action
 
         _check(request, json_body=True)
         if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
             raise HTTPException(status_code=403, detail="Mac control is local-only")
-        answer = await asyncio.to_thread(mac_control.run_command, mac_command)
+        switch = mac_control.required_switch(mac_command)
+        if switch and switch in _tools_off():
+            answer = _switched_off(switch)
+        else:
+            answer = await asyncio.to_thread(mac_control.run_command, mac_command)
+        try:
+            log_action("mac-chat", "mac_control", {"operation": mac_control.action_kind(mac_command)}, answer)
+        except Exception:
+            logging.getLogger("ultron.server").warning("Mac control action log write failed", exc_info=True)
         if not request_body.stream:
             return ChatCompletionResponse(
                 model=request_body.model,

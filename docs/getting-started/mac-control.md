@@ -53,3 +53,28 @@ launches, filtered labels and click failure. Real AppleScript and
 macOS Accessibility behavior still require a physical Mac smoke test.
 
 These regression tests improve routing behavior; they do not fine-tune model weights. The macOS voice prompt also explicitly tells the model that Windows-only desktop tools are unavailable.
+
+## Mac task agent (experimental)
+
+In either browser chat or the voice interface, try:
+
+- `Open a new tab in Google Chrome`
+- `Open https://example.com in Chrome`
+- `Search Google for tomorrow's weather`
+- `Use the Calculator application to calculate 125 × 24`
+
+The task layer recognizes only direct, narrowly scoped commands. It previews the exact
+action in a native confirmation dialog; cancelling does not execute any step. Chrome
+receives only an explicit HTTP(S) destination or the user's search query after approval.
+Calculator receives a bounded list of button labels rather than global keystrokes or
+shell commands. If it cannot find a button, it stops; even a completed button sequence
+does not assert the display result was verified.
+
+Chrome Automation or Calculator Accessibility permissions may be needed. Grant only
+the requested app-specific permissions after reviewing their scope. The activity log
+records the action category and result, not the URL or search text.
+
+The tests cover parsing, cancellation, fixed native command arguments, rejecting
+unsafe URL formats and invalid expressions, and handling partial failures. Actual native
+AppleScript execution must be verified on a Mac. This is not unrestricted autonomous
+desktop control or model fine-tuning.
